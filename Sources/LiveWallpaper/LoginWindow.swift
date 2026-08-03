@@ -1,11 +1,14 @@
 import Cocoa
+import LiveWallpaperCore
 import WebKit
 
 // YouTube ログイン用の通常ウィンドウ。壁紙の WKWebView と同じ既定 data store を
 // 使うため、ここでログインすれば壁紙側も Premium セッションで再生される
-final class LoginWindowController: NSObject, WKUIDelegate {
+final class LoginWindowController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var window: NSWindow?
     private var webView: WKWebView?
+    private var initialLoginCookies: [HTTPCookie] = []
+    private var isOpening = false
     var onClose: (() -> Void)?
 
     func show() {
@@ -14,10 +17,26 @@ final class LoginWindowController: NSObject, WKUIDelegate {
             window.orderFrontRegardless()
             return
         }
+        guard !isOpening else {
+            return
+        }
+        isOpening = true
+        WKWebsiteDataStore.default().httpCookieStore.getAllCookies { [weak self] cookies in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isOpening = false
+                self.initialLoginCookies = cookies
+                self.openWindow()
+            }
+        }
+    }
+
+    private func openWindow() {
         let config = WKWebViewConfiguration()
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 520, height: 700), configuration: config)
         webView.customUserAgent = safariUserAgent
+        webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.autoresizingMask = [.width, .height]
 
@@ -30,7 +49,7 @@ final class LoginWindowController: NSObject, WKUIDelegate {
         // strong プロパティで保持するため close 時の AppKit 側 release と二重解放になる。
         // true のままだと閉じた直後の autoreleasepool drain で SIGSEGV する
         window.isReleasedWhenClosed = false
-        window.title = "YouTube にログイン(閉じると壁紙に反映)"
+        window.title = "YouTube にログイン（完了後に自動で閉じます）"
         window.level = .floating
         window.contentView = webView
         window.center()
@@ -52,7 +71,24 @@ final class LoginWindowController: NSObject, WKUIDelegate {
         }
         webView = nil
         window = nil
+        initialLoginCookies = []
         onClose?()
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        WKWebsiteDataStore.default().httpCookieStore.getAllCookies { [weak self, weak webView] cookies in
+            guard let self,
+                  self.webView === webView,
+                  YouTubeLogin.didCompleteLogin(
+                      initialCookies: self.initialLoginCookies,
+                      currentCookies: cookies
+                  ) else {
+                return
+            }
+            DispatchQueue.main.async { [weak self] in
+                self?.window?.close()
+            }
+        }
     }
 
     // ログインフローが target=_blank で開こうとするページは同じ webview で開く

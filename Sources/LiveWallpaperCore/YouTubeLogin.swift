@@ -13,6 +13,16 @@ public enum YouTubeLogin {
         cookies.contains { isLoginCookie(name: $0.name, domain: $0.domain) }
     }
 
+    // ログイン画面を開いた後に LOGIN_INFO が追加・更新されたかを判定する
+    public static func didCompleteLogin(
+        initialCookies: [HTTPCookie],
+        currentCookies: [HTTPCookie]
+    ) -> Bool {
+        let initialValues = loginCookieValues(in: initialCookies)
+        let currentValues = loginCookieValues(in: currentCookies)
+        return !currentValues.isEmpty && currentValues != initialValues
+    }
+
     // youtube.com(サブドメイン・先頭ドット付きを含む)の LOGIN_INFO cookie か
     public static func isLoginCookie(name: String, domain: String) -> Bool {
         guard name == loginCookieName else {
@@ -23,5 +33,9 @@ public enum YouTubeLogin {
             normalized = String(normalized.dropFirst())
         }
         return normalized == "youtube.com" || normalized.hasSuffix(".youtube.com")
+    }
+
+    private static func loginCookieValues(in cookies: [HTTPCookie]) -> Set<String> {
+        Set(cookies.lazy.filter { isLoginCookie(name: $0.name, domain: $0.domain) }.map(\.value))
     }
 }

@@ -36,4 +36,25 @@ final class YouTubeLoginTests: XCTestCase {
     func testCookieなしは未ログイン() {
         XCTAssertFalse(YouTubeLogin.isLoggedIn(cookies: []))
     }
+
+    func testLOGIN_INFOの追加または更新でログイン完了() {
+        let initial = [cookie(name: "PREF", value: "pref")]
+        let loggedIn = [cookie(name: "LOGIN_INFO", value: "account-a")]
+
+        XCTAssertTrue(YouTubeLogin.didCompleteLogin(initialCookies: initial, currentCookies: loggedIn))
+        XCTAssertFalse(YouTubeLogin.didCompleteLogin(initialCookies: loggedIn, currentCookies: loggedIn))
+        XCTAssertTrue(YouTubeLogin.didCompleteLogin(
+            initialCookies: loggedIn,
+            currentCookies: [cookie(name: "LOGIN_INFO", value: "account-b")]
+        ))
+    }
+
+    private func cookie(name: String, value: String) -> HTTPCookie {
+        HTTPCookie(properties: [
+            .name: name,
+            .value: value,
+            .domain: ".youtube.com",
+            .path: "/"
+        ])!
+    }
 }

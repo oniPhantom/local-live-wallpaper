@@ -105,7 +105,7 @@ make install
 ### Sign in to YouTube (recommended — removes ads)
 
 1. Click the ▶ icon in the menu bar → "Sign in to YouTube…"
-2. Sign in in the window that opens (Cmd+C / Cmd+V work) and close it
+2. Sign in in the window that opens (Cmd+C / Cmd+V work). It closes automatically and applies the session to the wallpaper
 
 ## 🎮 Usage
 
