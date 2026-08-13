@@ -268,6 +268,7 @@ final class YouTubeView: WKWebView, WKScriptMessageHandler {
                 var d = p.getVideoData();
                 if (d && d.video_id) status.videoId = String(d.video_id);
                 if (d && d.title) status.title = String(d.title);
+                if (d && d.author) status.author = String(d.author);
               }
             } catch (e) {}
             return status;

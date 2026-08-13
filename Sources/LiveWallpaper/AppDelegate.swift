@@ -5,6 +5,52 @@ import LiveWallpaperCore
 import ServiceManagement
 import WebKit
 
+private final class NowPlayingMenuView: NSView {
+    private let thumbnailView = NSImageView(frame: NSRect(x: 12, y: 11, width: 112, height: 63))
+    private let titleLabel = NSTextField(wrappingLabelWithString: "")
+    private let detailLabel = NSTextField(labelWithString: "")
+
+    init() {
+        super.init(frame: NSRect(x: 0, y: 0, width: 320, height: 86))
+
+        thumbnailView.imageScaling = .scaleProportionallyUpOrDown
+        thumbnailView.wantsLayer = true
+        thumbnailView.layer?.backgroundColor = NSColor.quaternaryLabelColor.cgColor
+        thumbnailView.layer?.cornerRadius = 6
+        thumbnailView.layer?.masksToBounds = true
+
+        titleLabel.frame = NSRect(x: 136, y: 38, width: 172, height: 34)
+        titleLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+        titleLabel.maximumNumberOfLines = 2
+        titleLabel.lineBreakMode = .byTruncatingTail
+
+        detailLabel.frame = NSRect(x: 136, y: 15, width: 172, height: 16)
+        detailLabel.font = .systemFont(ofSize: 10)
+        detailLabel.textColor = .secondaryLabelColor
+        detailLabel.lineBreakMode = .byTruncatingTail
+
+        addSubview(thumbnailView)
+        addSubview(titleLabel)
+        addSubview(detailLabel)
+    }
+
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    func update(title: String, detail: String, thumbnail: NSImage?) {
+        let placeholder = NSImage(systemSymbolName: "play.rectangle.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 24, weight: .regular))
+        titleLabel.stringValue = title
+        titleLabel.toolTip = title
+        detailLabel.stringValue = detail
+        thumbnailView.image = thumbnail ?? placeholder
+        thumbnailView.contentTintColor = thumbnail == nil ? .tertiaryLabelColor : nil
+        setAccessibilityElement(true)
+        setAccessibilityLabel("\(title)、\(detail)")
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // ウィンドウ構築まわり(AppDelegate+Windows.swift)と共有するため internal にしている
     var windows: [NSWindow] = []
@@ -13,6 +59,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var volumePanel: VolumePanel?
     var progressTimer: Timer?
     private var statusItem: NSStatusItem?
+    private weak var nowPlayingMenuView: NowPlayingMenuView?
+    private var nowPlayingStatus: [String: Any]?
+    private var thumbnailVideoID: String?
+    private var thumbnailImage: NSImage?
+    private var thumbnailTask: URLSessionDataTask?
     private var keepAliveActivity: NSObjectProtocol?
     private var keepAliveWindow: NSWindow?
 
@@ -487,20 +538,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.removeAllItems()
         let hasVideo = !playerViews.isEmpty
 
-        let toggle = NSMenuItem(title: "再生 / 一時停止", action: #selector(menuToggle), keyEquivalent: "")
-        toggle.target = self
-        toggle.isEnabled = hasVideo
-        menu.addItem(toggle)
-
-        let previous = NSMenuItem(title: "前の動画", action: #selector(menuPrevious), keyEquivalent: "")
-        previous.target = self
-        previous.isEnabled = hasVideo
-        menu.addItem(previous)
-
-        let next = NSMenuItem(title: "次の動画", action: #selector(menuNext), keyEquivalent: "")
-        next.target = self
-        next.isEnabled = hasVideo
-        menu.addItem(next)
+        let nowPlaying = NowPlayingMenuView()
+        let nowPlayingItem = NSMenuItem()
+        nowPlayingItem.view = nowPlaying
+        menu.addItem(nowPlayingItem)
+        nowPlayingMenuView = nowPlaying
+        updateNowPlayingMenuView()
+        playerViews.first?.readStatus { [weak self] status in
+            guard let status else { return }
+            DispatchQueue.main.async {
+                self?.updateNowPlaying(status)
+            }
+        }
 
         menu.addItem(.separator())
 
@@ -554,18 +603,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(quit)
     }
 
-    @objc private func menuToggle() {
-        togglePlaybackTracked()
-    }
-
-    @objc private func menuPrevious() {
-        playerViews.forEach { $0.previousVideo() }
-    }
-
-    @objc private func menuNext() {
-        playerViews.forEach { $0.nextVideo() }
-    }
-
     @objc private func menuTogglePanel() {
         WallpaperSource.savePanelHidden(!WallpaperSource.panelHidden())
         makeWindows()
@@ -605,5 +642,57 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func menuQuit() {
         NSApp.terminate(nil)
+    }
+
+    func updateNowPlaying(_ status: [String: Any]) {
+        nowPlayingStatus = status
+        updateNowPlayingMenuView()
+
+        guard let rawVideoID = status["videoId"] as? String,
+              let videoID = WallpaperSource.sanitizeID(rawVideoID),
+              videoID != thumbnailVideoID else {
+            return
+        }
+        thumbnailTask?.cancel()
+        thumbnailVideoID = videoID
+        thumbnailImage = nil
+        updateNowPlayingMenuView()
+
+        guard let url = URL(string: "https://i.ytimg.com/vi/\(videoID)/mqdefault.jpg") else { return }
+        thumbnailTask = URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
+            guard let data, let image = NSImage(data: data) else { return }
+            DispatchQueue.main.async {
+                guard self?.thumbnailVideoID == videoID else { return }
+                self?.thumbnailImage = image
+                self?.updateNowPlayingMenuView()
+            }
+        }
+        thumbnailTask?.resume()
+    }
+
+    func clearNowPlaying() {
+        nowPlayingStatus = nil
+        thumbnailTask?.cancel()
+        thumbnailTask = nil
+        thumbnailVideoID = nil
+        thumbnailImage = nil
+        updateNowPlayingMenuView()
+    }
+
+    private func updateNowPlayingMenuView() {
+        let hasVideo = !playerViews.isEmpty
+        let title = nowPlayingStatus?["title"] as? String
+        let author = nowPlayingStatus?["author"] as? String
+        let playing = (nowPlayingStatus?["playing"] as? NSNumber)?.boolValue ?? false
+        let local = LocalVideoSource.localPath(from: WallpaperSource.currentURLString()) != nil
+        let state = playing ? "再生中" : "一時停止"
+        let source = author.flatMap { $0.isEmpty ? nil : $0 } ?? (local ? "ローカル動画" : "YouTube")
+        let displayTitle = title.flatMap { $0.isEmpty ? nil : $0 }
+            ?? (hasVideo ? "動画情報を取得中…" : "動画を再生していません")
+        nowPlayingMenuView?.update(
+            title: displayTitle,
+            detail: hasVideo ? "\(state) · \(source)" : "待機中",
+            thumbnail: thumbnailImage
+        )
     }
 }
