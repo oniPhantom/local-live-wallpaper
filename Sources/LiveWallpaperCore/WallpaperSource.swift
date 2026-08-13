@@ -178,6 +178,13 @@ public enum WallpaperSource {
         guard let url = youtubeURL() else {
             return nil
         }
+        return youtubePlaylistID(from: url.absoluteString)
+    }
+
+    public static func youtubePlaylistID(from raw: String) -> String? {
+        guard let url = URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            return nil
+        }
         return URLComponents(url: url, resolvingAgainstBaseURL: false)?
             .queryItems?
             .first(where: { $0.name == "list" })?
