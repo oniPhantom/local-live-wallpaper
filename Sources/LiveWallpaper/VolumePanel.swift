@@ -227,6 +227,7 @@ final class VolumePanel: NSPanel, NSWindowDelegate {
     var onTogglePlayback: (() -> Void)?
     var onPreviousVideo: (() -> Void)?
     var onNextVideo: (() -> Void)?
+    var onOpenCurrentVideo: ((String) -> Void)?
     var onQualityChange: ((String) -> Void)?
     var onRestoreDesktop: (() -> Void)?
     var onPlayURL: ((String) -> Void)?
@@ -251,11 +252,14 @@ final class VolumePanel: NSPanel, NSWindowDelegate {
     private let expandedStack = NSStackView()
     private let compactStack = NSStackView()
     private let resizeHandle = ResizeHandleView(frame: .zero)
+    private let loadingOverlay = NSView(frame: .zero)
+    private let loadingIndicator = NSProgressIndicator(frame: .zero)
     private var expandedStackWidthConstraint: NSLayoutConstraint!
     private var expandedStackBottomConstraint: NSLayoutConstraint!
     private let expandedProgressBar = ProgressBar(frame: .zero)
     private let playButton = NSButton(frame: .zero)
     private let compactPlayButton = NSButton(frame: .zero)
+    private let openInBrowserButton = NSButton(frame: .zero)
     private let urlField = NSTextField(frame: .zero)
     private let playlistPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
     private let refreshPlaylistsButton = NSButton(frame: .zero)
@@ -269,6 +273,9 @@ final class VolumePanel: NSPanel, NSWindowDelegate {
     private let sourceTypeLabel = NSTextField(labelWithString: "YouTube")
     private var playlistURLs: [String] = []
     private var localSource = false
+    private var playlistLoading = false
+    private var loggedIn = false
+    private var currentVideoID: String?
     private var videoControls: [NSControl] = []
     private var isPlayingIcon = false
     private(set) var isCollapsed = false
@@ -280,6 +287,22 @@ final class VolumePanel: NSPanel, NSWindowDelegate {
     private static let dangerColor = NSColor.systemRed
     private static let primaryTextColor = NSColor.labelColor
     private static let secondaryTextColor = NSColor.secondaryLabelColor
+    private static let openInBrowserImage: NSImage? = {
+        // Heroicons 20px Solid: arrow-top-right-on-square (MIT, see THIRD_PARTY_NOTICES.md)
+        let svg = """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
+          <path fill-rule="evenodd"
+                d="M4.25 5.5a.75.75 0 0 0-.75.75v8.5c0 .414.336.75.75.75h8.5a.75.75 0 0 0 .75-.75v-4
+                   a.75.75 0 0 1 1.5 0v4A2.25 2.25 0 0 1 12.75 17h-8.5A2.25 2.25 0 0 1 2 14.75v-8.5
+                   A2.25 2.25 0 0 1 4.25 4h5a.75.75 0 0 1 0 1.5h-5Z"
+                clip-rule="evenodd"/>
+          <path fill-rule="evenodd" d="M6.194 12.753a.75.75 0 0 0 1.06.053L16.5 4.44v2.81a.75.75 0 0 0 1.5 0v-4.5a.75.75 0 0 0-.75-.75h-4.5a.75.75 0 0 0 0 1.5h2.553l-9.056 8.194a.75.75 0 0 0-.053 1.06Z" clip-rule="evenodd"/>
+        </svg>
+        """
+        guard let image = NSImage(data: Data(svg.utf8)) else { return nil }
+        image.isTemplate = true
+        return image
+    }()
 
     override var canBecomeKey: Bool {
         true
@@ -360,6 +383,7 @@ final class VolumePanel: NSPanel, NSWindowDelegate {
         configureExpandedUI(volume: volume)
         configureCompactUI()
         configureResizeHandle()
+        configureLoadingOverlay()
         contentMinSize = Self.minimumExpandedSize
         contentMaxSize = Self.maximumExpandedSize
         setContentSize(Self.defaultExpandedSize)
@@ -463,6 +487,60 @@ final class VolumePanel: NSPanel, NSWindowDelegate {
             resizeHandle.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: 3),
             resizeHandle.widthAnchor.constraint(equalToConstant: 28),
             resizeHandle.heightAnchor.constraint(equalToConstant: 28)
+        ])
+    }
+
+    private func configureLoadingOverlay() {
+        loadingOverlay.translatesAutoresizingMaskIntoConstraints = false
+        loadingOverlay.wantsLayer = true
+        loadingOverlay.layer?.backgroundColor = NSColor(calibratedWhite: 0.035, alpha: 0.88).cgColor
+        loadingOverlay.isHidden = true
+        loadingOverlay.setAccessibilityElement(true)
+        loadingOverlay.setAccessibilityLabel("再生リストを準備中。YouTube アカウントと同期しています")
+        root.addSubview(loadingOverlay)
+
+        let icon = NSImageView(frame: .zero)
+        icon.image = NSImage(systemSymbolName: "music.note.list", accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 27, weight: .semibold))
+        icon.contentTintColor = Self.accentColor
+        icon.translatesAutoresizingMaskIntoConstraints = false
+
+        let title = makeLabel(
+            "再生リストを準備中",
+            font: Self.roundedFont(ofSize: 14, weight: .semibold),
+            color: Self.primaryTextColor
+        )
+        let detail = makeLabel(
+            "YouTube アカウントと同期しています",
+            font: .systemFont(ofSize: 10, weight: .medium),
+            color: Self.secondaryTextColor
+        )
+
+        loadingIndicator.style = .spinning
+        loadingIndicator.controlSize = .small
+        loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
+
+        let activity = NSStackView(views: [loadingIndicator, detail])
+        activity.orientation = .horizontal
+        activity.alignment = .centerY
+        activity.spacing = 7
+
+        let content = NSStackView(views: [icon, title, activity])
+        content.orientation = .vertical
+        content.alignment = .centerX
+        content.spacing = 9
+        content.translatesAutoresizingMaskIntoConstraints = false
+        loadingOverlay.addSubview(content)
+
+        NSLayoutConstraint.activate([
+            loadingOverlay.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            loadingOverlay.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            loadingOverlay.topAnchor.constraint(equalTo: root.topAnchor),
+            loadingOverlay.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 38),
+            icon.heightAnchor.constraint(equalToConstant: 38),
+            content.centerXAnchor.constraint(equalTo: loadingOverlay.centerXAnchor),
+            content.centerYAnchor.constraint(equalTo: loadingOverlay.centerYAnchor)
         ])
     }
 
@@ -745,10 +823,22 @@ final class VolumePanel: NSPanel, NSWindowDelegate {
         titleMarquee.translatesAutoresizingMaskIntoConstraints = false
         titleMarquee.heightAnchor.constraint(equalToConstant: 15).isActive = true
         titleMarquee.setAccessibilityLabel("再生中の動画タイトル")
-        return titleMarquee
+
+        openInBrowserButton.image = Self.openInBrowserImage
+        openInBrowserButton.imagePosition = .imageOnly
+        openInBrowserButton.isBordered = false
+        openInBrowserButton.contentTintColor = Self.secondaryTextColor
+        openInBrowserButton.target = self
+        openInBrowserButton.action = #selector(openInBrowserTapped)
+        openInBrowserButton.toolTip = "デフォルトブラウザーで開く"
+        openInBrowserButton.setAccessibilityLabel("再生中の動画をデフォルトブラウザーで開く")
+        constrain(openInBrowserButton, width: 24, height: 20)
+
+        return makeRow([titleMarquee, openInBrowserButton], height: 20, spacing: 6)
     }
 
-    func updateStatus(playing: Bool, currentTime: Double, duration: Double, title: String? = nil) {
+    func updateStatus(playing: Bool, currentTime: Double, duration: Double, title: String? = nil, videoID: String? = nil) {
+        setCurrentVideoID(videoID)
         if let title, !title.isEmpty {
             titleMarquee.text = title
         }
@@ -772,7 +862,14 @@ final class VolumePanel: NSPanel, NSWindowDelegate {
         urlField.stringValue = url
     }
 
+    func setCurrentVideoID(_ videoID: String?) {
+        currentVideoID = videoID.flatMap(WallpaperSource.sanitizeID)
+        openInBrowserButton.isEnabled = currentVideoID != nil && !localSource
+    }
+
     func setPlaylists(_ entries: [(title: String, url: String)], loading: Bool = false) {
+        playlistLoading = loading
+        updateLoadingOverlay()
         playlistURLs = entries.map(\.url)
         playlistPopUp.removeAllItems()
         if loading {
@@ -790,6 +887,7 @@ final class VolumePanel: NSPanel, NSWindowDelegate {
     func setLocalSourceMode(_ local: Bool) {
         localSource = local
         sourceTypeLabel.stringValue = local ? "ローカル動画" : "YouTube"
+        openInBrowserButton.isHidden = local
         qualityPopUp.isEnabled = !local
         refreshPlaylistsButton.isEnabled = !local
         if local {
@@ -800,16 +898,34 @@ final class VolumePanel: NSPanel, NSWindowDelegate {
     }
 
     func setLoginStatus(loggedIn: Bool) {
+        self.loggedIn = loggedIn
+        updateLoadingOverlay()
         loginButton.title = loggedIn ? "ログイン済み" : "ログイン"
         loginButton.toolTip = loggedIn
             ? "YouTube にログイン済み（クリックで再ログイン）"
             : "YouTube にログインすると Premium セッションで再生できます"
     }
 
+    private func updateLoadingOverlay() {
+        let visible = loggedIn && playlistLoading
+        loadingOverlay.isHidden = !visible
+        isMovableByWindowBackground = !visible
+        expandedStack.isHidden = visible || isCollapsed
+        compactStack.isHidden = visible || !isCollapsed
+        resizeHandle.isHidden = visible || isCollapsed
+        if visible {
+            loadingIndicator.startAnimation(nil)
+        } else {
+            loadingIndicator.stopAnimation(nil)
+        }
+    }
+
     func setPlaybackAvailable(_ available: Bool) {
         videoControls.forEach { $0.isEnabled = available }
         expandedProgressBar.isEnabled = available
+        openInBrowserButton.isEnabled = available && currentVideoID != nil && !localSource
         if !available {
+            currentVideoID = nil
             setProgress(0)
             titleMarquee.text = ""
             [currentTimeLabel, durationLabel]
@@ -846,6 +962,11 @@ final class VolumePanel: NSPanel, NSWindowDelegate {
 
     @objc private func nextTapped() {
         onNextVideo?()
+    }
+
+    @objc private func openInBrowserTapped() {
+        guard let currentVideoID else { return }
+        onOpenCurrentVideo?(currentVideoID)
     }
 
     @objc private func restoreDesktopTapped() {

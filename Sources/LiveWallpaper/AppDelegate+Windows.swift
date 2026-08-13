@@ -4,6 +4,7 @@ import LiveWallpaperCore
 // 壁紙ウィンドウ・操作パネル・進捗タイマーの構築まわり
 extension AppDelegate {
     func restoreDesktop() {
+        clearNowPlaying()
         WallpaperSource.clear()
         resetFallback()
         pendingRestore = nil
@@ -62,6 +63,7 @@ extension AppDelegate {
         var restoreVideoID: String?
         if fresh {
             // 新しい動画の再生開始: 復元情報と一時停止状態はリセット
+            clearNowPlaying()
             pendingRestore = nil
             userPaused = false
             lastPlaying = false
@@ -206,6 +208,15 @@ extension AppDelegate {
         panel.onNextVideo = { [weak self] in
             self?.playerViews.forEach { $0.nextVideo() }
         }
+        panel.onOpenCurrentVideo = { videoID in
+            guard let url = WatchURL.build(
+                videoID: videoID,
+                playlistID: nil,
+                videoIDs: [],
+                startSeconds: nil
+            ) else { return }
+            NSWorkspace.shared.open(url)
+        }
         panel.onRestoreDesktop = { [weak self] in
             self?.restoreDesktop()
         }
@@ -226,6 +237,7 @@ extension AppDelegate {
             self?.playerViews.forEach { $0.setQuality(quality) }
         }
         panel.setSourceURL(WallpaperSource.currentURLString())
+        panel.setCurrentVideoID(nil)
         // ローカル動画再生中は再生リスト・画質の操作が意味を持たないため無効化する
         panel.setLocalSourceMode(LocalVideoSource.localPath(from: WallpaperSource.currentURLString()) != nil)
         panel.setPlaybackAvailable(videoEnabled)
@@ -291,8 +303,10 @@ extension AppDelegate {
                         playing: playing,
                         currentTime: (status["currentTime"] as? NSNumber)?.doubleValue ?? 0,
                         duration: (status["duration"] as? NSNumber)?.doubleValue ?? 0,
-                        title: status["title"] as? String
+                        title: status["title"] as? String,
+                        videoID: status["videoId"] as? String
                     )
+                    self?.updateNowPlaying(status)
                     // popup が status コマンドで読む実状態(フィット検証用の rect も含む)
                     WallpaperSource.saveState(status)
                 }
