@@ -86,6 +86,16 @@ final class YouTubeIDTests: XCTestCase {
     }
 }
 
+final class YouTubePlaylistIDTests: XCTestCase {
+    func testListパラメータがあるURLだけプレイリストIDを返す() {
+        XCTAssertEqual(
+            WallpaperSource.youtubePlaylistID(from: "https://www.youtube.com/playlist?list=PL123"),
+            "PL123"
+        )
+        XCTAssertNil(WallpaperSource.youtubePlaylistID(from: "https://www.youtube.com/watch?v=abc123"))
+    }
+}
+
 final class SanitizeIDTests: XCTestCase {
     func test有効なIDはそのまま返す() {
         XCTAssertEqual(WallpaperSource.sanitizeID("dQw4w9WgXcQ"), "dQw4w9WgXcQ")

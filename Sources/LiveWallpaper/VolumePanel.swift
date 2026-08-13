@@ -260,6 +260,7 @@ final class VolumePanel: NSPanel, NSWindowDelegate {
     private let playButton = NSButton(frame: .zero)
     private let compactPlayButton = NSButton(frame: .zero)
     private let openInBrowserButton = NSButton(frame: .zero)
+    private let sourceModeButton = NSButton(frame: .zero)
     private let urlField = NSTextField(frame: .zero)
     private let playlistPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
     private let refreshPlaylistsButton = NSButton(frame: .zero)
@@ -281,6 +282,10 @@ final class VolumePanel: NSPanel, NSWindowDelegate {
     private(set) var isCollapsed = false
     private(set) var isResizing = false
     private var expandedUserSize = defaultExpandedSize
+
+    private lazy var urlInputRow = makeURLRow()
+    private lazy var playlistRow = makePlaylistRow()
+    private lazy var sourceModeRow = makeSourceModeRow()
 
     private static let accentColor = youtubeAccentColor
     private static let playingColor = NSColor.systemGreen
@@ -427,8 +432,9 @@ final class VolumePanel: NSPanel, NSWindowDelegate {
         expandedStack.addArrangedSubview(makeTimelineRow())
         expandedStack.addArrangedSubview(makeVolumeRow())
         expandedStack.addArrangedSubview(makeSourceHeaderRow())
-        expandedStack.addArrangedSubview(makeURLRow())
-        expandedStack.addArrangedSubview(makePlaylistRow())
+        expandedStack.addArrangedSubview(urlInputRow)
+        expandedStack.addArrangedSubview(playlistRow)
+        expandedStack.addArrangedSubview(sourceModeRow)
         expandedStack.addArrangedSubview(makeFooterRow())
     }
 
@@ -692,6 +698,17 @@ final class VolumePanel: NSPanel, NSWindowDelegate {
         return makeRow([playlistPopUp, refreshPlaylistsButton, loginButton], height: 28, spacing: 6)
     }
 
+    private func makeSourceModeRow() -> NSView {
+        sourceModeButton.isBordered = false
+        sourceModeButton.font = .systemFont(ofSize: 10, weight: .medium)
+        sourceModeButton.imagePosition = .imageLeading
+        sourceModeButton.contentTintColor = Self.secondaryTextColor
+        sourceModeButton.target = self
+        sourceModeButton.action = #selector(toggleSourceMode)
+        sourceModeButton.setContentHuggingPriority(.required, for: .horizontal)
+        return makeRow([sourceModeButton, makeSpacer()], height: 24, spacing: 6)
+    }
+
     private func makeFooterRow() -> NSView {
         sourceTypeLabel.font = .systemFont(ofSize: 9, weight: .medium)
         sourceTypeLabel.textColor = Self.secondaryTextColor
@@ -860,6 +877,19 @@ final class VolumePanel: NSPanel, NSWindowDelegate {
 
     func setSourceURL(_ url: String) {
         urlField.stringValue = url
+        setURLInputVisible(WallpaperSource.youtubePlaylistID(from: url) == nil)
+    }
+
+    private func setURLInputVisible(_ visible: Bool) {
+        urlInputRow.isHidden = !visible
+        playlistRow.isHidden = visible
+        let title = visible ? "再生リストに戻る" : "URL / ファイルを指定…"
+        sourceModeButton.title = title
+        sourceModeButton.image = NSImage(
+            systemSymbolName: visible ? "chevron.backward" : "plus",
+            accessibilityDescription: title
+        )?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold))
+        sourceModeButton.setAccessibilityLabel(title)
     }
 
     func setCurrentVideoID(_ videoID: String?) {
@@ -975,6 +1005,13 @@ final class VolumePanel: NSPanel, NSWindowDelegate {
 
     @objc private func playURLTapped() {
         onPlayURL?(urlField.stringValue)
+    }
+
+    @objc private func toggleSourceMode() {
+        setURLInputVisible(urlInputRow.isHidden)
+        if !urlInputRow.isHidden {
+            makeFirstResponder(urlField)
+        }
     }
 
     @objc private func playlistSelected(_ sender: NSPopUpButton) {
