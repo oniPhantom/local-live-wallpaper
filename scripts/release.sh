@@ -53,6 +53,12 @@ echo "==> app bundle を構築"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$repo_root/Sources/LiveWallpaper/Info.plist" "$app/Contents/Info.plist"
+if [[ -n "${YOUTUBE_OAUTH_CLIENT_ID:-}" ]]; then
+  plutil -replace YouTubeOAuthClientID -string "$YOUTUBE_OAUTH_CLIENT_ID" "$app/Contents/Info.plist"
+fi
+if [[ -n "${YOUTUBE_OAUTH_CLIENT_SECRET:-}" ]]; then
+  plutil -replace YouTubeOAuthClientSecret -string "$YOUTUBE_OAUTH_CLIENT_SECRET" "$app/Contents/Info.plist"
+fi
 cp "$repo_root/Sources/LiveWallpaper/icon.icns" "$app/Contents/Resources/icon.icns"
 cp "$build_dir/LiveWallpaper" "$app/Contents/MacOS/LiveWallpaper"
 cp "$build_dir/native-host" "$app/Contents/MacOS/native-host"

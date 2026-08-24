@@ -28,6 +28,6 @@ it will be fixed. Please refrain from public disclosure until a fix is released.
 
 ## Scope
 
-The app runs locally and sends no usage data to external servers
+The app runs locally and sends no usage data to project-owned servers
 (see [docs/PRIVACY.md](docs/PRIVACY.md)). Since it displays YouTube through a
 WKWebView, issues originating from YouTube-side content are out of scope.

@@ -234,6 +234,11 @@ final class VolumePanel: NSPanel, NSWindowDelegate {
     var onPlaylistSelected: ((String) -> Void)?
     var onRefreshPlaylists: (() -> Void)?
     var onLogin: (() -> Void)?
+    var onQueueRequested: (() -> Void)?
+    var onPlayQueueItem: ((Int) -> Void)?
+    var onRemoveQueueItem: ((Int) -> Void)?
+    var onExcludeShortsChange: ((Bool) -> Void)?
+    var onDeleteQueueItemFromYouTube: ((Int) -> Void)?
 
     static let qualityOptions: [(title: String, value: String)] = [
         ("自動", "auto"),
@@ -260,6 +265,7 @@ final class VolumePanel: NSPanel, NSWindowDelegate {
     private let playButton = NSButton(frame: .zero)
     private let compactPlayButton = NSButton(frame: .zero)
     private let openInBrowserButton = NSButton(frame: .zero)
+    private let queueButton = NSButton(frame: .zero)
     private let sourceModeButton = NSButton(frame: .zero)
     private let urlField = NSTextField(frame: .zero)
     private let playlistPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -277,6 +283,7 @@ final class VolumePanel: NSPanel, NSWindowDelegate {
     private var playlistLoading = false
     private var loggedIn = false
     private var currentVideoID: String?
+    private var sourcePlaylistID: String?
     private var videoControls: [NSControl] = []
     private var isPlayingIcon = false
     private(set) var isCollapsed = false
@@ -851,7 +858,17 @@ final class VolumePanel: NSPanel, NSWindowDelegate {
         openInBrowserButton.setAccessibilityLabel("再生中の動画をデフォルトブラウザーで開く")
         constrain(openInBrowserButton, width: 24, height: 20)
 
-        return makeRow([titleMarquee, openInBrowserButton], height: 20, spacing: 6)
+        configureIconButton(
+            queueButton,
+            symbol: "list.bullet",
+            size: 12,
+            label: "再生キューを表示",
+            action: #selector(queueTapped)
+        )
+        constrain(queueButton, width: 24, height: 20)
+        videoControls.append(queueButton)
+
+        return makeRow([titleMarquee, queueButton, openInBrowserButton], height: 20, spacing: 6)
     }
 
     func updateStatus(playing: Bool, currentTime: Double, duration: Double, title: String? = nil, videoID: String? = nil) {
@@ -877,7 +894,8 @@ final class VolumePanel: NSPanel, NSWindowDelegate {
 
     func setSourceURL(_ url: String) {
         urlField.stringValue = url
-        setURLInputVisible(WallpaperSource.youtubePlaylistID(from: url) == nil)
+        sourcePlaylistID = WallpaperSource.youtubePlaylistID(from: url)
+        setURLInputVisible(sourcePlaylistID == nil)
     }
 
     private func setURLInputVisible(_ visible: Bool) {
@@ -895,6 +913,61 @@ final class VolumePanel: NSPanel, NSWindowDelegate {
     func setCurrentVideoID(_ videoID: String?) {
         currentVideoID = videoID.flatMap(WallpaperSource.sanitizeID)
         openInBrowserButton.isEnabled = currentVideoID != nil && !localSource
+    }
+
+    func showQueueMenu(_ items: [PlaylistQueueItem]) {
+        let menu = NSMenu(title: "再生キュー")
+        menu.autoenablesItems = false
+        let excludeShorts = NSMenuItem(
+            title: "Shortsを再生しない",
+            action: #selector(excludeShortsTapped(_:)),
+            keyEquivalent: ""
+        )
+        excludeShorts.target = self
+        excludeShorts.state = WallpaperSource.excludesShorts() ? .on : .off
+        menu.addItem(excludeShorts)
+        menu.addItem(.separator())
+        if items.isEmpty {
+            let empty = NSMenuItem(title: "再生キューを取得できませんでした", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            menu.addItem(empty)
+        } else {
+            for item in items {
+                let prefix = item.videoID == currentVideoID || item.isCurrent ? "▶︎ " : ""
+                let suffix = item.isShort ? "  · Shorts" : ""
+                let title = item.title.isEmpty ? item.videoID : item.title
+                let row = NSMenuItem(title: prefix + String(title.prefix(64)) + suffix, action: nil, keyEquivalent: "")
+                let actions = NSMenu()
+                let play = NSMenuItem(
+                    title: "この動画を再生",
+                    action: #selector(playQueueItemTapped(_:)),
+                    keyEquivalent: ""
+                )
+                play.target = self
+                play.tag = item.position
+                actions.addItem(play)
+                let remove = NSMenuItem(
+                    title: "アプリ内キューから外す",
+                    action: #selector(removeQueueItemTapped(_:)),
+                    keyEquivalent: ""
+                )
+                remove.target = self
+                remove.tag = item.position
+                actions.addItem(remove)
+                let delete = NSMenuItem(
+                    title: "YouTube再生リストから削除…",
+                    action: #selector(deleteQueueItemFromYouTubeTapped(_:)),
+                    keyEquivalent: ""
+                )
+                delete.target = self
+                delete.tag = item.position
+                delete.isEnabled = sourcePlaylistID != nil
+                actions.addItem(delete)
+                row.submenu = actions
+                menu.addItem(row)
+            }
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: queueButton.bounds.maxY + 4), in: queueButton)
     }
 
     func setPlaylists(_ entries: [(title: String, url: String)], loading: Bool = false) {
@@ -918,6 +991,7 @@ final class VolumePanel: NSPanel, NSWindowDelegate {
         localSource = local
         sourceTypeLabel.stringValue = local ? "ローカル動画" : "YouTube"
         openInBrowserButton.isHidden = local
+        queueButton.isHidden = local
         qualityPopUp.isEnabled = !local
         refreshPlaylistsButton.isEnabled = !local
         if local {
@@ -997,6 +1071,26 @@ final class VolumePanel: NSPanel, NSWindowDelegate {
     @objc private func openInBrowserTapped() {
         guard let currentVideoID else { return }
         onOpenCurrentVideo?(currentVideoID)
+    }
+
+    @objc private func queueTapped() {
+        onQueueRequested?()
+    }
+
+    @objc private func playQueueItemTapped(_ sender: NSMenuItem) {
+        onPlayQueueItem?(sender.tag)
+    }
+
+    @objc private func removeQueueItemTapped(_ sender: NSMenuItem) {
+        onRemoveQueueItem?(sender.tag)
+    }
+
+    @objc private func excludeShortsTapped(_ sender: NSMenuItem) {
+        onExcludeShortsChange?(sender.state != .on)
+    }
+
+    @objc private func deleteQueueItemFromYouTubeTapped(_ sender: NSMenuItem) {
+        onDeleteQueueItemFromYouTube?(sender.tag)
     }
 
     @objc private func restoreDesktopTapped() {

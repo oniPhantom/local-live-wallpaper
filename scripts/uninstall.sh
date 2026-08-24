@@ -25,6 +25,7 @@ if [[ "${1:-}" != "--keep-settings" ]]; then
   rm -rf "$HOME/Library/HTTPStorages/com.local.livewallpaper"
   rm -f "$HOME/Library/HTTPStorages/com.local.livewallpaper.binarycookies"
   rm -rf "$HOME/Library/Logs/LiveWallpaper"
+  security delete-generic-password -s com.local.livewallpaper.youtube-oauth -a refresh-token >/dev/null 2>&1 || true
 else
   echo "==> 設定は保持 ($support_dir)"
 fi

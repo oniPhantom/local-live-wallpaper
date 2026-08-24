@@ -125,10 +125,16 @@ final class LocalVideoView: NSView, WallpaperPlayerView {
     // 単一ファイルのループ再生では前後スキップの対象がないため no-op
     func previousVideo() {}
     func nextVideo() {}
+    func playVideo(at position: Int) {}
+
+    func readQueue(_ completion: @escaping ([PlaylistQueueItem]) -> Void) {
+        completion([])
+    }
 
     // YouTube 固有機能はローカル動画では対象外(字幕なし・画質はファイル解像度のまま)
     func setSubtitles(enabled: Bool) {}
     func setQuality(_ quality: String) {}
+    func setExcludeShorts(enabled: Bool) {}
 
     // シークは再生状態を維持したまま位置だけ動かす(YouTubeView と同じ挙動)
     func seek(to percent: Double) {

@@ -9,6 +9,8 @@ public enum WallpaperSource {
     public static let configURL = supportDir.appendingPathComponent("youtube-url.txt")
     public static let volumeURL = supportDir.appendingPathComponent("volume.txt")
     public static let playlistURL = supportDir.appendingPathComponent("playlist.txt")
+    public static let playlistCacheURL = supportDir.appendingPathComponent("playlist-cache.txt")
+    public static let playlistShortsCacheURL = supportDir.appendingPathComponent("playlist-shorts-cache.txt")
     public static let largestOnlyURL = supportDir.appendingPathComponent("largest-only.txt")
     public static let qualityURL = supportDir.appendingPathComponent("quality.txt")
     public static let stateURL = supportDir.appendingPathComponent("state.json")
@@ -16,6 +18,7 @@ public enum WallpaperSource {
     public static let batteryPauseOffURL = supportDir.appendingPathComponent("battery-pause-off.txt")
     public static let panelOriginURL = supportDir.appendingPathComponent("panel-origin.txt")
     public static let fitModeURL = supportDir.appendingPathComponent("fit-mode.txt")
+    public static let excludeShortsURL = supportDir.appendingPathComponent("exclude-shorts.txt")
 
     public static let allowedQualities = ["small", "medium", "large", "hd720", "hd1080", "hd1440", "hd2160"]
 
@@ -95,6 +98,22 @@ public enum WallpaperSource {
         try? ((mode == "cover" ? "cover" : "contain") + "\n").write(to: fitModeURL, atomically: true, encoding: .utf8)
     }
 
+    public static func excludesShorts() -> Bool {
+        FileManager.default.fileExists(atPath: excludeShortsURL.path)
+    }
+
+    public static func saveExcludesShorts(_ enabled: Bool) {
+        if enabled {
+            try? FileManager.default.createDirectory(
+                at: excludeShortsURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try? "1\n".write(to: excludeShortsURL, atomically: true, encoding: .utf8)
+        } else {
+            try? FileManager.default.removeItem(at: excludeShortsURL)
+        }
+    }
+
     public static func videoOnLargestScreenOnly() -> Bool {
         let raw = (try? String(contentsOf: largestOnlyURL, encoding: .utf8)) ?? ""
         return raw.trimmingCharacters(in: .whitespacesAndNewlines) == "1"
@@ -119,10 +138,42 @@ public enum WallpaperSource {
     }
 
     public static func playlistVideoIDs() -> [String] {
-        guard let raw = try? String(contentsOf: playlistURL, encoding: .utf8) else {
-            return []
+        videoIDs(at: playlistURL)
+    }
+
+    public static func playlistCache() -> (videoIDs: [String], shortVideoIDs: Set<String>)? {
+        guard FileManager.default.fileExists(atPath: playlistCacheURL.path) else {
+            return nil
         }
-        return raw.split(whereSeparator: \.isNewline).compactMap { sanitizeID(String($0)) }
+        let cachedVideoIDs = videoIDs(at: playlistCacheURL)
+        guard !cachedVideoIDs.isEmpty else {
+            return nil
+        }
+        return (cachedVideoIDs, Set(videoIDs(at: playlistShortsCacheURL)))
+    }
+
+    public static func savePlaylistCache(videoIDs: [String], shortVideoIDs: Set<String>) {
+        let ids = videoIDs.compactMap(sanitizeID)
+        guard !ids.isEmpty else {
+            clearPlaylistCache()
+            return
+        }
+        writeVideoIDs(ids, to: playlistCacheURL)
+        writeVideoIDs(ids.filter(shortVideoIDs.contains), to: playlistShortsCacheURL)
+    }
+
+    public static func clearPlaylistCache() {
+        try? FileManager.default.removeItem(at: playlistCacheURL)
+        try? FileManager.default.removeItem(at: playlistShortsCacheURL)
+    }
+
+    public static func removeCachedPlaylistItem(videoID: String) {
+        guard var cache = playlistCache(), let index = cache.videoIDs.firstIndex(of: videoID) else {
+            return
+        }
+        cache.videoIDs.remove(at: index)
+        cache.shortVideoIDs.formIntersection(cache.videoIDs)
+        savePlaylistCache(videoIDs: cache.videoIDs, shortVideoIDs: cache.shortVideoIDs)
     }
 
     // 再構築時に「再生中だった動画」から再開できるよう、指定 ID が先頭になるまで回転させる。
@@ -132,6 +183,30 @@ public enum WallpaperSource {
             return ids
         }
         return Array(ids[index...]) + Array(ids[..<index])
+    }
+
+    // 削除後も現在位置(現在を削除した場合は次の項目)から再生を続けられる順にする。
+    public static func queue(
+        _ ids: [String],
+        removing offsets: Set<Int>,
+        currentIndex: Int
+    ) -> [String] {
+        let remaining = ids.enumerated().filter { !offsets.contains($0.offset) }
+        guard !remaining.isEmpty else {
+            return []
+        }
+        let start = remaining.firstIndex { pair in
+            offsets.contains(currentIndex) ? pair.offset > currentIndex : pair.offset == currentIndex
+        } ?? 0
+        return Array(remaining[start...]).map(\.element) + Array(remaining[..<start]).map(\.element)
+    }
+
+    public static func playlistItemID(
+        _ items: [(id: String, position: Int)],
+        preferredPosition: Int
+    ) -> String? {
+        items.first(where: { $0.position == preferredPosition })?.id
+            ?? (items.count == 1 ? items[0].id : nil)
     }
 
     public static func saveYouTubeURL(_ url: String) {
@@ -157,6 +232,32 @@ public enum WallpaperSource {
     public static func clear() {
         try? FileManager.default.removeItem(at: configURL)
         try? FileManager.default.removeItem(at: playlistURL)
+        clearPlaylistCache()
+    }
+
+    public static func isShortsResponseURL(_ url: URL?) -> Bool {
+        guard let url,
+              let host = url.host?.lowercased(),
+              host == "youtube.com" || host.hasSuffix(".youtube.com") else {
+            return false
+        }
+        return url.pathComponents.dropFirst().first == "shorts"
+    }
+
+    private static func videoIDs(at url: URL) -> [String] {
+        guard let raw = try? String(contentsOf: url, encoding: .utf8) else {
+            return []
+        }
+        return raw.split(whereSeparator: \.isNewline).compactMap { sanitizeID(String($0)) }
+    }
+
+    private static func writeVideoIDs(_ videoIDs: [String], to url: URL) {
+        guard !videoIDs.isEmpty else {
+            try? FileManager.default.removeItem(at: url)
+            return
+        }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? (videoIDs.joined(separator: "\n") + "\n").write(to: url, atomically: true, encoding: .utf8)
     }
 
     public static func videoID(from raw: String) -> String? {
