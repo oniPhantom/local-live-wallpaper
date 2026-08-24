@@ -74,6 +74,10 @@ final class YouTubeView: WKWebView, WKScriptMessageHandler {
         evaluateJavaScript("nextWallpaperVideo()")
     }
 
+    func playVideo(at position: Int) {
+        evaluateJavaScript("playWallpaperVideoAt(\(max(0, position)))")
+    }
+
     func seek(to percent: Double) {
         let bounded = min(1.0, max(0.0, percent))
         evaluateJavaScript("seekWallpaperVideo(\(bounded))")
@@ -86,6 +90,10 @@ final class YouTubeView: WKWebView, WKScriptMessageHandler {
     func setQuality(_ quality: String) {
         let value = quality == "auto" || WallpaperSource.allowedQualities.contains(quality) ? quality : "hd1080"
         evaluateJavaScript("setWallpaperQuality('\(value)')")
+    }
+
+    func setExcludeShorts(enabled: Bool) {
+        evaluateJavaScript("setWallpaperExcludeShorts(\(enabled))")
     }
 
     func pause() {
@@ -168,11 +176,72 @@ final class YouTubeView: WKWebView, WKScriptMessageHandler {
           var pendingVolume = \(min(100, max(0, volume)));
           var singleLoop = \(singleLoop);
           var maxQuality = \(quality);
+          var excludeShorts = \(WallpaperSource.excludesShorts());
+          var shortsByID = {};
+          var checkingShortID = '';
           function notifyNative(payload) {
             try { window.webkit.messageHandlers.wallpaper.postMessage(payload); } catch (e) {}
           }
           function moviePlayer() { return document.getElementById('movie_player'); }
           function videoEl() { return document.querySelector('#movie_player video, video'); }
+          function currentVideoID() {
+            try {
+              var p = moviePlayer();
+              var data = p && p.getVideoData ? p.getVideoData() : null;
+              return data && data.video_id ? String(data.video_id) : '';
+            } catch (e) {
+              return '';
+            }
+          }
+          function advancePastShort(p) {
+            var ids = [];
+            try { ids = p && p.getPlaylist ? (p.getPlaylist() || []) : []; } catch (e) {}
+            if (ids.length && ids.every(function(id) { return shortsByID[String(id)] === true; })) return;
+            if (p && p.nextVideo) p.nextVideo();
+          }
+          function skipCurrentShort() {
+            if (!excludeShorts) return false;
+            var p = moviePlayer();
+            var v = videoEl();
+            var id = currentVideoID();
+            if (!p || !v || !id) return false;
+            if (shortsByID[id] === true) {
+              v.pause();
+              advancePastShort(p);
+              return true;
+            }
+            if (shortsByID[id] === false) return false;
+            if (checkingShortID === id) {
+              v.pause();
+              return true;
+            }
+            checkingShortID = id;
+            v.pause();
+            // ponytail: 公開APIにShorts判定がないため、/shorts URLの最終パスで判定する。
+            fetch('/shorts/' + encodeURIComponent(id), {
+              method: 'HEAD',
+              redirect: 'follow',
+              credentials: 'same-origin'
+            }).then(function(response) {
+              return new URL(response.url).pathname.indexOf('/shorts/') === 0;
+            }).catch(function() {
+              return false;
+            }).then(function(isShort) {
+              shortsByID[id] = isShort;
+              checkingShortID = '';
+              if (currentVideoID() !== id) return;
+              if (!excludeShorts) {
+                if (p.playVideo) p.playVideo();
+                return;
+              }
+              if (isShort) {
+                advancePastShort(p);
+              } else if (p.playVideo) {
+                p.playVideo();
+              }
+            });
+            return true;
+          }
 
           // ページ UI は隠して video だけ見せる。サイズ・位置は CSS では触らず、
           // native 側が video の実描画 rect を読んで WKWebView のレイヤーを変形して合わせる
@@ -231,6 +300,10 @@ final class YouTubeView: WKWebView, WKScriptMessageHandler {
             var p = moviePlayer();
             if (p && p.nextVideo) p.nextVideo();
           };
+          window.playWallpaperVideoAt = function(position) {
+            var p = moviePlayer();
+            if (p && p.playVideoAt) p.playVideoAt(position);
+          };
           // シークも再生状態は維持する(一時停止中なら止まったまま位置だけ動かす)
           window.seekWallpaperVideo = function(percent) {
             var v = videoEl();
@@ -254,6 +327,11 @@ final class YouTubeView: WKWebView, WKScriptMessageHandler {
                 p.setPlaybackQualityRange(q, q);
               }
             } catch (e) {}
+          };
+          window.setWallpaperExcludeShorts = function(enabled) {
+            excludeShorts = !!enabled;
+            var v = videoEl();
+            if (excludeShorts && v && !v.paused) skipCurrentShort();
           };
           window.wallpaperPlaylistQueue = function() {
             var p = moviePlayer();
@@ -282,11 +360,12 @@ final class YouTubeView: WKWebView, WKScriptMessageHandler {
               var title = ((titleNode && (titleNode.getAttribute('title') || titleNode.textContent)) || '').replace(/\\s+/g, ' ').trim();
               var data = '';
               try { data = JSON.stringify(row.data || {}); } catch (e) {}
-              var shortBadge = row.querySelector('[overlay-style="SHORTS"],yt-thumbnail-overlay-badge-view-model');
+              var shortBadge = row.querySelector('[overlay-style="SHORTS"],[aria-label*="Shorts"],[aria-label*="ショート"],yt-thumbnail-overlay-badge-view-model');
               var badgeText = ((shortBadge && shortBadge.textContent) || '').toLowerCase();
+              var dataLower = data.toLowerCase();
               details[id] = {
                 title: title,
-                isShort: shortPath || data.indexOf('reelWatchEndpoint') >= 0 ||
+                isShort: shortPath || dataLower.indexOf('shorts') >= 0 || data.indexOf('ショート') >= 0 ||
                   badgeText.indexOf('shorts') >= 0 || badgeText.indexOf('ショート') >= 0
               };
             });
@@ -339,10 +418,9 @@ final class YouTubeView: WKWebView, WKScriptMessageHandler {
               v.loop = true;
             }
             v.addEventListener('playing', function() {
-              if (!everPlayed) {
-                everPlayed = true;
-                notifyNative({event: 'playing', code: 0});
-              }
+              everPlayed = true;
+              if (skipCurrentShort()) return;
+              notifyNative({event: 'playing', code: 0});
               window.setWallpaperVolume(pendingVolume);
               var p = moviePlayer();
               if (maxQuality && p && p.setPlaybackQualityRange) {

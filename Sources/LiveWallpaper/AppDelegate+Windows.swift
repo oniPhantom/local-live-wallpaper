@@ -245,11 +245,15 @@ extension AppDelegate {
         panel.onQueueRequested = { [weak self] in
             self?.showQueue()
         }
+        panel.onPlayQueueItem = { [weak self] position in
+            self?.playerViews.forEach { $0.playVideo(at: position) }
+        }
         panel.onRemoveQueueItem = { [weak self] position in
             self?.removeQueueItem(at: position)
         }
         panel.onExcludeShortsChange = { [weak self] enabled in
             WallpaperSource.saveExcludesShorts(enabled)
+            self?.playerViews.forEach { $0.setExcludeShorts(enabled: enabled) }
             if enabled {
                 self?.refreshQueue(showMenu: false)
             }

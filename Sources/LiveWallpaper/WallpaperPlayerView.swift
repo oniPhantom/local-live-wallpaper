@@ -34,10 +34,12 @@ protocol WallpaperPlayerView: NSView {
     // プレイリスト非対応のソース(単一ローカルファイル)では no-op
     func previousVideo()
     func nextVideo()
+    func playVideo(at position: Int)
     func seek(to percent: Double)
     // YouTube 固有機能。非対応のソースでは no-op
     func setSubtitles(enabled: Bool)
     func setQuality(_ quality: String)
+    func setExcludeShorts(enabled: Bool)
     // fit-mode 変更時に呼ばれる。次の applyFit で新モードを適用させる
     func invalidateFit()
     func applyFit(status: [String: Any])

@@ -235,6 +235,7 @@ final class VolumePanel: NSPanel, NSWindowDelegate {
     var onRefreshPlaylists: (() -> Void)?
     var onLogin: (() -> Void)?
     var onQueueRequested: (() -> Void)?
+    var onPlayQueueItem: ((Int) -> Void)?
     var onRemoveQueueItem: ((Int) -> Void)?
     var onExcludeShortsChange: ((Bool) -> Void)?
     var onDeleteQueueItemFromYouTube: ((Int) -> Void)?
@@ -937,6 +938,14 @@ final class VolumePanel: NSPanel, NSWindowDelegate {
                 let title = item.title.isEmpty ? item.videoID : item.title
                 let row = NSMenuItem(title: prefix + String(title.prefix(64)) + suffix, action: nil, keyEquivalent: "")
                 let actions = NSMenu()
+                let play = NSMenuItem(
+                    title: "この動画を再生",
+                    action: #selector(playQueueItemTapped(_:)),
+                    keyEquivalent: ""
+                )
+                play.target = self
+                play.tag = item.position
+                actions.addItem(play)
                 let remove = NSMenuItem(
                     title: "アプリ内キューから外す",
                     action: #selector(removeQueueItemTapped(_:)),
@@ -1066,6 +1075,10 @@ final class VolumePanel: NSPanel, NSWindowDelegate {
 
     @objc private func queueTapped() {
         onQueueRequested?()
+    }
+
+    @objc private func playQueueItemTapped(_ sender: NSMenuItem) {
+        onPlayQueueItem?(sender.tag)
     }
 
     @objc private func removeQueueItemTapped(_ sender: NSMenuItem) {
