@@ -5,7 +5,7 @@ struct PlaylistQueueItem: Equatable {
     let position: Int
     let videoID: String
     let title: String
-    let isShort: Bool
+    var isShort: Bool
     let isCurrent: Bool
 
     init?(_ row: [String: Any]) {

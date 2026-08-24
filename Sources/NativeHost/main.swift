@@ -65,6 +65,7 @@ func persist(command: [String: Any], type: String) {
     try? FileManager.default.createDirectory(at: WallpaperSource.supportDir, withIntermediateDirectories: true)
     switch type {
     case "play":
+        WallpaperSource.clearPlaylistCache()
         if let url = command["url"] as? String,
            !url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             try? (url.trimmingCharacters(in: .whitespacesAndNewlines) + "\n")
@@ -82,6 +83,7 @@ func persist(command: [String: Any], type: String) {
     case "off":
         try? FileManager.default.removeItem(at: WallpaperSource.configURL)
         try? FileManager.default.removeItem(at: WallpaperSource.playlistURL)
+        WallpaperSource.clearPlaylistCache()
     case "volume":
         if let value = (command["value"] as? NSNumber)?.intValue {
             try? "\(min(100, max(0, value)))\n".write(to: WallpaperSource.volumeURL, atomically: true, encoding: .utf8)

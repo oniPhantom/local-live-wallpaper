@@ -12,6 +12,7 @@ extension AppDelegate {
         lastPlaying = false
         lastProgress = 0
         lastVideoID = nil
+        playlistSourceQueue = []
         playlistQueue = []
         queueLoadInProgress = false
         queueMenuRequested = false
@@ -34,6 +35,7 @@ extension AppDelegate {
             NSSound.beep()
             return
         }
+        WallpaperSource.clearPlaylistCache()
         WallpaperSource.saveYouTubeURL(url)
         WallpaperSource.savePlaylist([])
         resetFallback()
@@ -72,6 +74,7 @@ extension AppDelegate {
             lastPlaying = false
             lastProgress = 0
             lastVideoID = nil
+            playlistSourceQueue = []
             playlistQueue = []
             queueLoadInProgress = false
             queueMenuRequested = false
@@ -254,9 +257,7 @@ extension AppDelegate {
         panel.onExcludeShortsChange = { [weak self] enabled in
             WallpaperSource.saveExcludesShorts(enabled)
             self?.playerViews.forEach { $0.setExcludeShorts(enabled: enabled) }
-            if enabled {
-                self?.refreshQueue(showMenu: false)
-            }
+            self?.applyShortsSetting(enabled: enabled)
         }
         panel.onDeleteQueueItemFromYouTube = { [weak self] position in
             self?.deleteQueueItemFromYouTube(at: position)
@@ -290,12 +291,34 @@ extension AppDelegate {
     }
 
     func showQueue() {
-        if !playlistQueue.isEmpty {
+        if !playlistSourceQueue.isEmpty || !playlistQueue.isEmpty {
             volumePanel?.showQueueMenu(playlistQueue)
         } else {
             queueMenuRequested = true
             refreshQueue(showMenu: false)
         }
+    }
+
+    private func applyShortsSetting(enabled: Bool) {
+        guard !playlistSourceQueue.isEmpty else {
+            refreshQueue(showMenu: false)
+            return
+        }
+        if enabled, WallpaperSource.playlistCache() == nil {
+            refreshQueue(showMenu: false)
+            return
+        }
+        updateDisplayedQueue()
+    }
+
+    private func updateDisplayedQueue() {
+        guard WallpaperSource.excludesShorts() else {
+            playlistQueue = playlistSourceQueue
+            return
+        }
+        let cachedShortIDs = WallpaperSource.playlistCache()?.shortVideoIDs
+            ?? Set(playlistSourceQueue.filter(\.isShort).map(\.videoID))
+        playlistQueue = playlistSourceQueue.filter { !cachedShortIDs.contains($0.videoID) }
     }
 
     func refreshQueue(showMenu: Bool) {
@@ -315,33 +338,31 @@ extension AppDelegate {
                 self.queueLoadInProgress = false
                 let shouldShowMenu = self.queueMenuRequested
                 self.queueMenuRequested = false
-                self.playlistQueue = items
-                let excluded = WallpaperSource.excludesShorts()
-                    ? Set(items.indices.filter { items[$0].isShort })
-                    : []
-                if !excluded.isEmpty {
-                    let currentIndex = self.currentQueueIndex(in: items)
-                    let remaining = WallpaperSource.queue(
-                        items.map(\.videoID),
-                        removing: excluded,
-                        currentIndex: currentIndex
+                self.playlistSourceQueue = items
+                if WallpaperSource.excludesShorts() {
+                    WallpaperSource.savePlaylistCache(
+                        videoIDs: items.map(\.videoID),
+                        shortVideoIDs: Set(items.filter(\.isShort).map(\.videoID))
                     )
-                    self.replaceQueue(with: remaining)
-                } else if shouldShowMenu {
-                    self.volumePanel?.showQueueMenu(items)
+                }
+                self.updateDisplayedQueue()
+                if shouldShowMenu {
+                    self.volumePanel?.showQueueMenu(self.playlistQueue)
                 }
             }
         }
     }
 
     func removeQueueItem(at position: Int) {
-        guard let offset = playlistQueue.firstIndex(where: { $0.position == position }) else {
+        let sourceItems = playlistSourceQueue.isEmpty ? playlistQueue : playlistSourceQueue
+        guard let offset = sourceItems.firstIndex(where: { $0.position == position }) else {
             NSSound.beep()
             return
         }
-        let ids = playlistQueue.map(\.videoID)
-        let currentIndex = currentQueueIndex(in: playlistQueue)
+        let ids = sourceItems.map(\.videoID)
+        let currentIndex = currentQueueIndex(in: sourceItems)
         let remaining = WallpaperSource.queue(ids, removing: [offset], currentIndex: currentIndex)
+        WallpaperSource.removeCachedPlaylistItem(videoID: sourceItems[offset].videoID)
         replaceQueue(with: remaining)
     }
 
@@ -362,12 +383,13 @@ extension AppDelegate {
     }
 
     func deleteQueueItemFromYouTube(at position: Int) {
-        guard let offset = playlistQueue.firstIndex(where: { $0.position == position }),
+        let sourceItems = playlistSourceQueue.isEmpty ? playlistQueue : playlistSourceQueue
+        guard let item = playlistQueue.first(where: { $0.position == position }),
+              let offset = sourceItems.firstIndex(where: { $0.position == position }),
               let playlistID = WallpaperSource.youtubePlaylistID() else {
             NSSound.beep()
             return
         }
-        let item = playlistQueue[offset]
         guard youtubePlaylistAPI.isConfigured else {
             showPlaylistMessage(
                 title: "YouTube OAuthクライアントが未設定です",
@@ -375,8 +397,8 @@ extension AppDelegate {
             )
             return
         }
-        let ids = playlistQueue.map(\.videoID)
-        let currentIndex = currentQueueIndex(in: playlistQueue)
+        let ids = sourceItems.map(\.videoID)
+        let currentIndex = currentQueueIndex(in: sourceItems)
         let remaining = WallpaperSource.queue(ids, removing: [offset], currentIndex: currentIndex)
         let alert = NSAlert()
         alert.messageText = "YouTube再生リストから削除しますか？"
@@ -396,6 +418,7 @@ extension AppDelegate {
                 guard let self else { return }
                 switch result {
                 case .success:
+                    WallpaperSource.removeCachedPlaylistItem(videoID: item.videoID)
                     self.replaceQueue(with: remaining)
                     self.showPlaylistMessage(
                         title: "YouTube再生リストから削除しました",

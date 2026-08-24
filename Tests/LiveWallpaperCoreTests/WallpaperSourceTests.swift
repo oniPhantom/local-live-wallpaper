@@ -96,6 +96,15 @@ final class YouTubePlaylistIDTests: XCTestCase {
     }
 }
 
+final class ShortsResponseURLTests: XCTestCase {
+    func testShortsの最終URLだけを判定する() {
+        XCTAssertTrue(WallpaperSource.isShortsResponseURL(URL(string: "https://www.youtube.com/shorts/abc123")))
+        XCTAssertTrue(WallpaperSource.isShortsResponseURL(URL(string: "https://m.youtube.com/shorts/abc123")))
+        XCTAssertFalse(WallpaperSource.isShortsResponseURL(URL(string: "https://www.youtube.com/watch?v=abc123")))
+        XCTAssertFalse(WallpaperSource.isShortsResponseURL(URL(string: "https://example.com/shorts/abc123")))
+    }
+}
+
 final class SanitizeIDTests: XCTestCase {
     func test有効なIDはそのまま返す() {
         XCTAssertEqual(WallpaperSource.sanitizeID("dQw4w9WgXcQ"), "dQw4w9WgXcQ")

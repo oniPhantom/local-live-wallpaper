@@ -21,6 +21,12 @@ final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
 final class YouTubeView: WKWebView, WKScriptMessageHandler {
     // event: "playing" | "error" | "stalled" | "no-player-api", code: YT エラーコード(error 時のみ)
     var onPlayerEvent: ((String, Int) -> Void)?
+    private lazy var shortsProbeSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpMaximumConnectionsPerHost = 8
+        configuration.timeoutIntervalForRequest = 10
+        return URLSession(configuration: configuration)
+    }()
 
     init(frame: NSRect, videoID: String?, playlistID: String?, videoIDs: [String], volume: Int, startSeconds: Int?) {
         let config = WKWebViewConfiguration()
@@ -113,7 +119,65 @@ final class YouTubeView: WKWebView, WKScriptMessageHandler {
     func readQueue(_ completion: @escaping ([PlaylistQueueItem]) -> Void) {
         evaluateJavaScript("wallpaperPlaylistQueue()") { result, _ in
             let rows = result as? [[String: Any]] ?? []
-            completion(rows.compactMap(PlaylistQueueItem.init))
+            var items = rows.compactMap(PlaylistQueueItem.init)
+            guard WallpaperSource.excludesShorts() else {
+                completion(items)
+                return
+            }
+            let cache = WallpaperSource.playlistCache()
+            let knownVideoIDs = Set(cache?.videoIDs ?? [])
+            let cachedShortIDs = cache?.shortVideoIDs ?? []
+            for index in items.indices where cachedShortIDs.contains(items[index].videoID) {
+                items[index].isShort = true
+            }
+            self.resolveShorts(in: items, knownVideoIDs: knownVideoIDs, completion: completion)
+        }
+    }
+
+    private func resolveShorts(
+        in items: [PlaylistQueueItem],
+        knownVideoIDs: Set<String>,
+        completion: @escaping ([PlaylistQueueItem]) -> Void
+    ) {
+        let unresolvedIDs = Set(items.filter {
+            !$0.isShort && !knownVideoIDs.contains($0.videoID)
+        }.map(\.videoID))
+        guard !unresolvedIDs.isEmpty else {
+            completion(items)
+            return
+        }
+        let session = shortsProbeSession
+        Task {
+            let probe: @Sendable (String) async -> (String, Bool) = { videoID in
+                guard let url = URL(string: "https://www.youtube.com/shorts/\(videoID)") else {
+                    return (videoID, false)
+                }
+                var request = URLRequest(url: url)
+                request.httpMethod = "HEAD"
+                let response = try? await session.data(for: request).1
+                return (videoID, WallpaperSource.isShortsResponseURL(response?.url))
+            }
+            let detectedIDs = await withTaskGroup(of: (String, Bool).self) { group in
+                var pending = unresolvedIDs.makeIterator()
+                for _ in 0..<min(8, unresolvedIDs.count) {
+                    if let videoID = pending.next() {
+                        group.addTask { await probe(videoID) }
+                    }
+                }
+                var detected = Set<String>()
+                while let (videoID, isShort) = await group.next() {
+                    if isShort { detected.insert(videoID) }
+                    if let nextVideoID = pending.next() {
+                        group.addTask { await probe(nextVideoID) }
+                    }
+                }
+                return detected
+            }
+            var resolved = items
+            for index in resolved.indices where detectedIDs.contains(resolved[index].videoID) {
+                resolved[index].isShort = true
+            }
+            await MainActor.run { completion(resolved) }
         }
     }
 

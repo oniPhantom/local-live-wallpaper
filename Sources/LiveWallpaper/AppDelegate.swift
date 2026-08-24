@@ -91,6 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var lastProgress: Double = 0
     // 再生中の動画 ID(status から毎秒更新)。再構築時に同じ動画から再開するために使う
     var lastVideoID: String?
+    var playlistSourceQueue: [PlaylistQueueItem] = []
     var playlistQueue: [PlaylistQueueItem] = []
     var queueLoadInProgress = false
     var queueMenuRequested = false
