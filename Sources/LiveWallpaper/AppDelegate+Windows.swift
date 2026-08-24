@@ -12,6 +12,9 @@ extension AppDelegate {
         lastPlaying = false
         lastProgress = 0
         lastVideoID = nil
+        playlistQueue = []
+        queueLoadInProgress = false
+        queueMenuRequested = false
         autoPauseReasons.removeAll()
         autoPaused = false
         windows.forEach { $0.close() }
@@ -69,6 +72,9 @@ extension AppDelegate {
             lastPlaying = false
             lastProgress = 0
             lastVideoID = nil
+            playlistQueue = []
+            queueLoadInProgress = false
+            queueMenuRequested = false
         } else if !playerViews.isEmpty {
             // ディスプレイ構成変更などの再構築: 動画・位置・停止状態を引き継ぐ
             pendingRestore = (lastProgress, !userPaused)
@@ -236,6 +242,21 @@ extension AppDelegate {
             WallpaperSource.saveMaxQuality(quality)
             self?.playerViews.forEach { $0.setQuality(quality) }
         }
+        panel.onQueueRequested = { [weak self] in
+            self?.showQueue()
+        }
+        panel.onRemoveQueueItem = { [weak self] position in
+            self?.removeQueueItem(at: position)
+        }
+        panel.onExcludeShortsChange = { [weak self] enabled in
+            WallpaperSource.saveExcludesShorts(enabled)
+            if enabled {
+                self?.refreshQueue(showMenu: false)
+            }
+        }
+        panel.onDeleteQueueItemFromYouTube = { [weak self] position in
+            self?.deleteQueueItemFromYouTube(at: position)
+        }
         panel.setSourceURL(WallpaperSource.currentURLString())
         panel.setCurrentVideoID(nil)
         // ローカル動画再生中は再生リスト・画質の操作が意味を持たないため無効化する
@@ -262,6 +283,134 @@ extension AppDelegate {
         panel.setFrameOrigin(origin)
         panel.orderFrontRegardless()
         volumePanel = panel
+    }
+
+    func showQueue() {
+        if !playlistQueue.isEmpty {
+            volumePanel?.showQueueMenu(playlistQueue)
+        } else {
+            queueMenuRequested = true
+            refreshQueue(showMenu: false)
+        }
+    }
+
+    func refreshQueue(showMenu: Bool) {
+        queueMenuRequested = queueMenuRequested || showMenu
+        guard let player = playerViews.first else {
+            if queueMenuRequested {
+                volumePanel?.showQueueMenu([])
+                queueMenuRequested = false
+            }
+            return
+        }
+        guard !queueLoadInProgress else { return }
+        queueLoadInProgress = true
+        player.readQueue { [weak self, weak player] items in
+            DispatchQueue.main.async {
+                guard let self, let player, self.playerViews.first === player else { return }
+                self.queueLoadInProgress = false
+                let shouldShowMenu = self.queueMenuRequested
+                self.queueMenuRequested = false
+                self.playlistQueue = items
+                let excluded = WallpaperSource.excludesShorts()
+                    ? Set(items.indices.filter { items[$0].isShort })
+                    : []
+                if !excluded.isEmpty {
+                    let currentIndex = self.currentQueueIndex(in: items)
+                    let remaining = WallpaperSource.queue(
+                        items.map(\.videoID),
+                        removing: excluded,
+                        currentIndex: currentIndex
+                    )
+                    self.replaceQueue(with: remaining)
+                } else if shouldShowMenu {
+                    self.volumePanel?.showQueueMenu(items)
+                }
+            }
+        }
+    }
+
+    func removeQueueItem(at position: Int) {
+        guard let offset = playlistQueue.firstIndex(where: { $0.position == position }) else {
+            NSSound.beep()
+            return
+        }
+        let ids = playlistQueue.map(\.videoID)
+        let currentIndex = currentQueueIndex(in: playlistQueue)
+        let remaining = WallpaperSource.queue(ids, removing: [offset], currentIndex: currentIndex)
+        replaceQueue(with: remaining)
+    }
+
+    private func currentQueueIndex(in items: [PlaylistQueueItem]) -> Int {
+        items.firstIndex(where: { $0.videoID == lastVideoID })
+            ?? items.firstIndex(where: \.isCurrent)
+            ?? 0
+    }
+
+    private func replaceQueue(with remaining: [String]) {
+        guard !remaining.isEmpty else {
+            restoreDesktop()
+            return
+        }
+        WallpaperSource.savePlaylist(remaining)
+        resetFallback()
+        rebuildWindows(fresh: true)
+    }
+
+    func deleteQueueItemFromYouTube(at position: Int) {
+        guard let offset = playlistQueue.firstIndex(where: { $0.position == position }),
+              let playlistID = WallpaperSource.youtubePlaylistID() else {
+            NSSound.beep()
+            return
+        }
+        let item = playlistQueue[offset]
+        guard youtubePlaylistAPI.isConfigured else {
+            showPlaylistMessage(
+                title: "YouTube OAuthクライアントが未設定です",
+                message: "Info.plistまたは環境変数にOAuthクライアントIDを設定してください。"
+            )
+            return
+        }
+        let ids = playlistQueue.map(\.videoID)
+        let currentIndex = currentQueueIndex(in: playlistQueue)
+        let remaining = WallpaperSource.queue(ids, removing: [offset], currentIndex: currentIndex)
+        let alert = NSAlert()
+        alert.messageText = "YouTube再生リストから削除しますか？"
+        alert.informativeText = "「\(item.title.isEmpty ? item.videoID : item.title)」を元の再生リストから削除します。この操作はYouTube側にも反映されます。"
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "削除")
+        alert.addButton(withTitle: "キャンセル")
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+        youtubePlaylistAPI.delete(
+            videoID: item.videoID,
+            playlistID: playlistID,
+            position: item.position
+        ) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                switch result {
+                case .success:
+                    self.replaceQueue(with: remaining)
+                    self.showPlaylistMessage(
+                        title: "YouTube再生リストから削除しました",
+                        message: item.title.isEmpty ? item.videoID : item.title
+                    )
+                case let .failure(error):
+                    self.showPlaylistMessage(title: "削除できませんでした", message: error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    private func showPlaylistMessage(title: String, message: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: "OK")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
     }
 
     @objc private func panelMoved(_ notification: Notification) {

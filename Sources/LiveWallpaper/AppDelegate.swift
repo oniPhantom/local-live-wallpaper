@@ -91,6 +91,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var lastProgress: Double = 0
     // 再生中の動画 ID(status から毎秒更新)。再構築時に同じ動画から再開するために使う
     var lastVideoID: String?
+    var playlistQueue: [PlaylistQueueItem] = []
+    var queueLoadInProgress = false
+    var queueMenuRequested = false
     // ディスプレイ構成変更などの再構築後に復元する再生位置と再生状態
     var pendingRestore: (progress: Double, resume: Bool)?
 
@@ -103,6 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     let loginWindow = LoginWindowController()
     let playlistProvider = PlaylistProvider()
+    let youtubePlaylistAPI = YouTubePlaylistAPI()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         ProcessInfo.processInfo.disableAutomaticTermination("Keep Live Wallpaper control panel available")
@@ -268,6 +272,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch event {
         case "playing":
             playbackFailureCount = 0
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                self?.refreshQueue(showMenu: false)
+            }
             // 再構築後の復元: 再生位置を戻し、一時停止中だった場合は止め直す
             if let restore = pendingRestore {
                 pendingRestore = nil
@@ -625,6 +632,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // cookie 等を全消去する。bot 判定が固着した時のリセットにも使える
     @objc private func menuClearWebData() {
+        youtubePlaylistAPI.clearAuthorization()
         let store = WKWebsiteDataStore.default()
         store.removeData(
             ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),

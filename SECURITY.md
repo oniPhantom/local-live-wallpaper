@@ -27,6 +27,6 @@ GitHub の [Private vulnerability reporting](https://github.com/oniPhantom/local
 
 ## 範囲について
 
-このアプリはローカルで動作し、外部サーバーへの利用データ送信はありません
+このアプリはローカルで動作し、独自サーバーへの利用データ送信はありません
 （詳細は [docs/PRIVACY.md](docs/PRIVACY.md)）。WKWebView で YouTube を表示する
 性質上、YouTube 側のコンテンツに起因する問題は対象外です。

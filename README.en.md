@@ -117,7 +117,8 @@ make install
   sign-in (with sign-in status display), and a launch-at-login toggle
 - **Global hotkey**: ⌃⌥P toggles play/pause (works even while other apps are focused)
 - **Control panel** (bottom left of the desktop, draggable): play/pause, previous/next,
-  direct URL input, playlist selection from your signed-in account, sign-in, volume, seek, quality, current/total time, restore normal wallpaper
+  direct URL input, playlist selection, queue inspection/removal, Shorts filtering,
+  sign-in, volume, seek, quality, current/total time, and restore normal wallpaper
 - **Local videos**: enter an mp4 / mov / m4v path (`~/Movies/loop.mp4` or a `file://` URL)
   in the panel's URL field or on the CLI to loop a local file
 - **CLI**:
@@ -134,6 +135,20 @@ make off
 
 > 💡 Always quote URLs containing `&` or `?` (they are otherwise interpreted by the shell).
 
+### Enable editing the original YouTube playlist (development builds)
+
+Create a Desktop app OAuth client in a Google Cloud project with the YouTube Data API enabled,
+then embed it while installing. The first deletion opens the default browser for consent, and the
+refresh token is stored in the macOS Keychain.
+
+```bash
+YOUTUBE_OAUTH_CLIENT_ID="...apps.googleusercontent.com" \
+YOUTUBE_OAUTH_CLIENT_SECRET="..." \
+make install
+```
+
+Public distribution also requires configuring and, where applicable, verifying Google's OAuth consent screen.
+
 ## ⚙️ Display and Behavior Settings
 
 | Menu bar item | Description |
@@ -142,7 +157,7 @@ make off
 | Crop to fill screen | OFF (default) = show the whole video (FullHD fits vertically with black bars) / ON = crop to fill the screen |
 | Show control panel | Toggle the panel's visibility |
 | Launch at login | Automatically start the app at login (registered/unregistered via `SMAppService`) |
-| Clear login data | Wipe all WebKit cookies (also resets a stuck bot check) |
+| Clear login data | Wipe WebKit cookies and the YouTube API OAuth token (also resets a stuck bot check) |
 
 ## 🧹 Uninstall
 

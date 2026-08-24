@@ -102,6 +102,13 @@ final class YouTubeView: WKWebView, WKScriptMessageHandler {
         }
     }
 
+    func readQueue(_ completion: @escaping ([PlaylistQueueItem]) -> Void) {
+        evaluateJavaScript("wallpaperPlaylistQueue()") { result, _ in
+            let rows = result as? [[String: Any]] ?? []
+            completion(rows.compactMap(PlaylistQueueItem.init))
+        }
+    }
+
     private var lastFitRect: [Double] = []
     private var lastFitMode = ""
 
@@ -247,6 +254,54 @@ final class YouTubeView: WKWebView, WKScriptMessageHandler {
                 p.setPlaybackQualityRange(q, q);
               }
             } catch (e) {}
+          };
+          window.wallpaperPlaylistQueue = function() {
+            var p = moviePlayer();
+            var ids = [];
+            var currentIndex = 0;
+            try {
+              ids = (p && p.getPlaylist ? p.getPlaylist() : []) || [];
+              currentIndex = p && p.getPlaylistIndex ? p.getPlaylistIndex() : 0;
+            } catch (e) {}
+
+            var details = {};
+            var domIDs = [];
+            document.querySelectorAll('ytd-playlist-panel-video-renderer,ytd-playlist-video-renderer').forEach(function(row) {
+              var anchor = row.querySelector('a#wc-endpoint,a#video-title,a[href*="watch?v="],a[href*="/shorts/"]');
+              if (!anchor) return;
+              var id = '';
+              var shortPath = false;
+              try {
+                var url = new URL(anchor.href, location.origin);
+                id = url.searchParams.get('v') || (url.pathname.indexOf('/shorts/') === 0 ? url.pathname.split('/')[2] : '');
+                shortPath = url.pathname.indexOf('/shorts/') === 0;
+              } catch (e) {}
+              if (!id) return;
+              if (!details[id]) domIDs.push(id);
+              var titleNode = row.querySelector('#video-title');
+              var title = ((titleNode && (titleNode.getAttribute('title') || titleNode.textContent)) || '').replace(/\\s+/g, ' ').trim();
+              var data = '';
+              try { data = JSON.stringify(row.data || {}); } catch (e) {}
+              var shortBadge = row.querySelector('[overlay-style="SHORTS"],yt-thumbnail-overlay-badge-view-model');
+              var badgeText = ((shortBadge && shortBadge.textContent) || '').toLowerCase();
+              details[id] = {
+                title: title,
+                isShort: shortPath || data.indexOf('reelWatchEndpoint') >= 0 ||
+                  badgeText.indexOf('shorts') >= 0 || badgeText.indexOf('ショート') >= 0
+              };
+            });
+
+            if (!ids.length) ids = domIDs;
+            return ids.map(function(id, index) {
+              var detail = details[id] || {};
+              return {
+                position: index,
+                videoID: String(id),
+                title: detail.title || String(id),
+                isShort: !!detail.isShort,
+                isCurrent: index === currentIndex
+              };
+            });
           };
           window.wallpaperVideoStatus = function() {
             var v = videoEl();

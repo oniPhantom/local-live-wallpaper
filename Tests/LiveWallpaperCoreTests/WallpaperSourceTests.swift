@@ -162,6 +162,16 @@ final class WatchURLTests: XCTestCase {
         XCTAssertEqual(queryItems(url)["v"], "aaa")
     }
 
+    func test明示IDが1件なら元URLの動画と再生リストを引き継がない() {
+        let url = WatchURL.build(
+            videoID: "old",
+            playlistID: "PL123",
+            videoIDs: ["remaining"],
+            startSeconds: nil
+        )
+        XCTAssertEqual(url?.absoluteString, "https://www.youtube.com/watch?v=remaining")
+    }
+
     func testTパラメータ付き() {
         let url = WatchURL.build(videoID: "dQw4w9WgXcQ", playlistID: nil, videoIDs: [], startSeconds: 200)
         XCTAssertEqual(queryItems(url)["t"], "200s")
@@ -209,5 +219,63 @@ final class RotatedPlaylistTests: XCTestCase {
 
     func test空配列はそのまま() {
         XCTAssertEqual(WallpaperSource.rotated([], toStartAt: "a"), [])
+    }
+}
+
+final class EditedPlaylistTests: XCTestCase {
+    func test現在の項目を外したら次から続ける() {
+        XCTAssertEqual(
+            WallpaperSource.queue(["a", "b", "c", "d"], removing: [1], currentIndex: 1),
+            ["c", "d", "a"]
+        )
+    }
+
+    func test別の項目を外しても現在位置を維持する() {
+        XCTAssertEqual(
+            WallpaperSource.queue(["a", "b", "c", "d"], removing: [0, 3], currentIndex: 2),
+            ["c", "b"]
+        )
+    }
+
+    func test全項目を外したら空になる() {
+        XCTAssertEqual(
+            WallpaperSource.queue(["a", "b"], removing: [0, 1], currentIndex: 0),
+            []
+        )
+    }
+
+    func test複数項目を外して現在が対象なら次の残存項目から続ける() {
+        XCTAssertEqual(
+            WallpaperSource.queue(["a", "short1", "short2", "d"], removing: [1, 2], currentIndex: 1),
+            ["d", "a"]
+        )
+    }
+}
+
+final class YouTubePlaylistItemSelectionTests: XCTestCase {
+    func test位置が一致する項目を選ぶ() {
+        XCTAssertEqual(
+            WallpaperSource.playlistItemID(
+                [(id: "item-a", position: 2), (id: "item-b", position: 7)],
+                preferredPosition: 7
+            ),
+            "item-b"
+        )
+    }
+
+    func test一件だけなら位置が変わっていても選ぶ() {
+        XCTAssertEqual(
+            WallpaperSource.playlistItemID([(id: "item-a", position: 9)], preferredPosition: 1),
+            "item-a"
+        )
+    }
+
+    func test複数件で位置も一致しなければ特定しない() {
+        XCTAssertNil(
+            WallpaperSource.playlistItemID(
+                [(id: "item-a", position: 2), (id: "item-b", position: 7)],
+                preferredPosition: 1
+            )
+        )
     }
 }

@@ -126,6 +126,10 @@ final class LocalVideoView: NSView, WallpaperPlayerView {
     func previousVideo() {}
     func nextVideo() {}
 
+    func readQueue(_ completion: @escaping ([PlaylistQueueItem]) -> Void) {
+        completion([])
+    }
+
     // YouTube 固有機能はローカル動画では対象外(字幕なし・画質はファイル解像度のまま)
     func setSubtitles(enabled: Bool) {}
     func setQuality(_ quality: String) {}

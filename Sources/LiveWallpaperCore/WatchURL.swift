@@ -11,7 +11,10 @@ public enum WatchURL {
         if explicitIDs.count > 1 {
             components.path = "/watch_videos"
             items.append(URLQueryItem(name: "video_ids", value: explicitIDs.joined(separator: ",")))
-        } else if let videoID = videoID ?? explicitIDs.first {
+        } else if let explicitID = explicitIDs.first {
+            components.path = "/watch"
+            items.append(URLQueryItem(name: "v", value: explicitID))
+        } else if let videoID {
             components.path = "/watch"
             items.append(URLQueryItem(name: "v", value: videoID))
             if let playlistID {

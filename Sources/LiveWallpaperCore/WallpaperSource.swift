@@ -16,6 +16,7 @@ public enum WallpaperSource {
     public static let batteryPauseOffURL = supportDir.appendingPathComponent("battery-pause-off.txt")
     public static let panelOriginURL = supportDir.appendingPathComponent("panel-origin.txt")
     public static let fitModeURL = supportDir.appendingPathComponent("fit-mode.txt")
+    public static let excludeShortsURL = supportDir.appendingPathComponent("exclude-shorts.txt")
 
     public static let allowedQualities = ["small", "medium", "large", "hd720", "hd1080", "hd1440", "hd2160"]
 
@@ -95,6 +96,22 @@ public enum WallpaperSource {
         try? ((mode == "cover" ? "cover" : "contain") + "\n").write(to: fitModeURL, atomically: true, encoding: .utf8)
     }
 
+    public static func excludesShorts() -> Bool {
+        FileManager.default.fileExists(atPath: excludeShortsURL.path)
+    }
+
+    public static func saveExcludesShorts(_ enabled: Bool) {
+        if enabled {
+            try? FileManager.default.createDirectory(
+                at: excludeShortsURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try? "1\n".write(to: excludeShortsURL, atomically: true, encoding: .utf8)
+        } else {
+            try? FileManager.default.removeItem(at: excludeShortsURL)
+        }
+    }
+
     public static func videoOnLargestScreenOnly() -> Bool {
         let raw = (try? String(contentsOf: largestOnlyURL, encoding: .utf8)) ?? ""
         return raw.trimmingCharacters(in: .whitespacesAndNewlines) == "1"
@@ -132,6 +149,30 @@ public enum WallpaperSource {
             return ids
         }
         return Array(ids[index...]) + Array(ids[..<index])
+    }
+
+    // 削除後も現在位置(現在を削除した場合は次の項目)から再生を続けられる順にする。
+    public static func queue(
+        _ ids: [String],
+        removing offsets: Set<Int>,
+        currentIndex: Int
+    ) -> [String] {
+        let remaining = ids.enumerated().filter { !offsets.contains($0.offset) }
+        guard !remaining.isEmpty else {
+            return []
+        }
+        let start = remaining.firstIndex { pair in
+            offsets.contains(currentIndex) ? pair.offset > currentIndex : pair.offset == currentIndex
+        } ?? 0
+        return Array(remaining[start...]).map(\.element) + Array(remaining[..<start]).map(\.element)
+    }
+
+    public static func playlistItemID(
+        _ items: [(id: String, position: Int)],
+        preferredPosition: Int
+    ) -> String? {
+        items.first(where: { $0.position == preferredPosition })?.id
+            ?? (items.count == 1 ? items[0].id : nil)
     }
 
     public static func saveYouTubeURL(_ url: String) {
